@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard Pecera Inteligente</title>
+    <!-- Carga de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configuración para usar la fuente Inter -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7fafc;
+        }
+    </style>
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Variables globales (acceso desde window)
+        window.app = null;
+        window.db = null;
+        window.auth = null;
+        
+        async function initializeFirebase() {
+            try {
+                const firebaseConfigStr = typeof __firebase_config !== 'undefined' ? __firebase_config : '{}';
+                const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+                let firebaseConfig;
+                try {
+                    firebaseConfig = JSON.parse(firebaseConfigStr);
+                } catch (e) {
+                    console.warn("Error al parsear __firebase_config. Usando configuración vacía.");
+                    firebaseConfig = {};
+                }
+
+                if (firebaseConfig.projectId) {
+                    window.app = initializeApp(firebaseConfig);
+                    window.db = getFirestore(window.app);
+                    window.auth = getAuth(window.app);
+
+                    document.getElementById('firebase-status').textContent = "Firebase: Inicializado (Auth y Firestore)";
+
+                    onAuthStateChanged(window.auth, async (user) => {
+                        if (!user) {
+                            try {
+                                if (initialAuthToken) {
+                                    await signInWithCustomToken(window.auth, initialAuthToken);
+                                    console.log("Autenticación con token personalizado exitosa.");
+                                } else {
+                                    await signInAnonymously(window.auth);
+                                    console.log("Autenticación anónima exitosa.");
+                                }
+                            } catch (error) {
+                                console.error("Error en la autenticación inicial:", error);
+                            }
+                        }
+                    });
+                } else {
+                    document.getElementById('firebase-status').textContent = "Firebase: Omitido (Configuración incompleta).";
+                    console.warn("Firebase initialization skipped because projectId is missing. The app will proceed using only FastAPI logic.");
+                }
+
+            } catch (e) {
+                console.error("Fallo general al inicializar Firebase:", e);
+                document.getElementById('firebase-status').textContent = "Firebase: Fallo en la inicialización.";
+            }
+        }
+        
+        document.addEventListener('DOMContentLoaded', initializeFirebase);
+    </script>
+</head>
+<body>
+
+    <!-- Contenedor Principal -->
+    <div class="min-h-screen flex flex-col items-center justify-center p-4">
+        
+        <h1 class="text-4xl font-extrabold text-blue-600 mb-2 mt-4">Pecera Inteligente</h1>
+        <p id="firebase-status" class="text-xs text-gray-500 mb-6">Firebase: Intentando inicialización...</p>
+        <p id="error-message" class="text-red-500 font-medium"></p>
+
+        <!-- Formulario de Login -->
+        <div id="login-section" class="w-full max-w-md bg-white p-6 shadow-xl rounded-xl transition duration-300">
+            <h2 class="text-2xl font-semibold mb-6 text-gray-800">Acceso al Dashboard</h2>
+            <form id="login-form" onsubmit="handleLogin(event)">
+                <div class="mb-4">
+                    <label for="username" class="block text-sm font-medium text-gray-700 mb-1">Usuario</label>
+                    <input type="text" id="username" name="username" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" value="admin" required>
+                </div>
+                <div class="mb-6">
+                    <label for="password" class="block text-sm font-medium text-gray-700 mb-1">Contraseña</label>
+                    <input type="password" id="password" name="password" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500" value="pecera123" required>
+                </div>
+                <button type="submit" class="w-full bg-blue-600 text-white py-2 rounded-lg font-semibold hover:bg-blue-700 transition duration-150 shadow-md">
+                    Iniciar Sesión
+                </button>
+                <p id="login-error" class="mt-3 text-red-500 text-sm hidden">Error: Usuario o contraseña incorrectos.</p>
+            </form>
+            
+            <div class="mt-4 border-t pt-4">
+                <p class="text-xs text-gray-500 mb-2">Diagnóstico:</p>
+                <button onclick="checkDbStatus()" class="w-full bg-gray-200 text-gray-800 py-2 rounded-lg font-medium hover:bg-gray-300 transition duration-150 text-sm">
+                    Testear Conexión a MySQL
+                </button>
+            </div>
+        </div>
+
+        <!-- Dashboard de Control (Oculto inicialmente) -->
+        <div id="dashboard-section" class="w-full max-w-4xl bg-white p-8 shadow-2xl rounded-xl hidden space-y-8">
+            <h2 class="text-3xl font-bold text-gray-800 border-b pb-2 mb-6">Panel de Control y Configuración</h2>
+
+            <!-- Sección de Comandos Manuales -->
+            <div class="bg-gray-50 p-6 rounded-xl border border-gray-200">
+                <h3 class="text-xl font-semibold mb-4 text-blue-700">Comandos Manuales</h3>
+                <p class="text-sm text-gray-600 mb-4">Envía comandos instantáneos a la pecera (el comando se ejecutará la próxima vez que el ESP32 se reporte).</p>
+                <div class="flex flex-col sm:flex-row gap-4">
+                    <button onclick="enviarComando('ALIMENTAR')" class="flex-1 bg-green-500 text-white py-3 rounded-xl font-bold hover:bg-green-600 transition duration-150 shadow-lg">
+                        <svg class="inline w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.727A8 8 0 016.343 5.273M17.657 16.727L13.5 20.5l4.157-3.773zM10.5 6L5.5 11.5l5 5"></path></svg>
+                        Dar Comida Ahora
+                    </button>
+                    <button onclick="enviarComando('OXIGENO_ON')" class="flex-1 bg-blue-500 text-white py-3 rounded-xl font-bold hover:bg-blue-600 transition duration-150 shadow-lg">
+                        <svg class="inline w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.75 17L9 20l-1 1h8l-1-1v-3.25m-7.25-.75L9 15h6l1.25 1.25m-7.5-7.5l-2-2h11.5l-2 2m-7.5 7.5L9 17h6l1.25-1.25M6 15l2-2h8l2 2m-9.5-2.5v-3.5m-1 5l2-2m-1 1-2-2m-3 3l-1-1m-1 1l-1-1m-1 1l-1-1m-1 1l-1-1m-1 1l-1-1"></path></svg>
+                        Activar Oxígeno
+                    </button>
+                    <button onclick="enviarComando('OXIGENO_OFF')" class="flex-1 bg-red-500 text-white py-3 rounded-xl font-bold hover:bg-red-600 transition duration-150 shadow-lg">
+                        <svg class="inline w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 5.636l-12.728 12.728m12.728-12.728L5.636 18.364m12.728-12.728a9 9 0 10-12.728 12.728M12 2v2m0 16v2m-6-10H2m20 0h-2"></path></svg>
+                        Apagar Oxígeno
+                    </button>
+                </div>
+            </div>
+
+            <!-- Sección de Programación Semanal -->
+            <div class="bg-indigo-50 p-6 rounded-xl border border-indigo-200">
+                <h3 class="text-xl font-semibold mb-4 text-indigo-700">Programación Semanal de Alimentación</h3>
+                <p class="text-sm text-gray-600 mb-6">Selecciona los días y especifica las horas de alimentación (separadas por coma, formato HH:MM, ej: 08:00, 15:30).</p>
+                
+                <form id="weekly-schedule-form" onsubmit="sendWeeklySchedule(event)">
+                    <div id="days-container" class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-4 mb-6">
+                    </div>
+
+                    <div class="space-y-4 mb-6" id="times-input-container">
+                        
+                    </div>
+                    
+                    <button type="submit" class="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold hover:bg-indigo-700 transition duration-150 shadow-lg">
+                        Guardar Programación Semanal
+                    </button>
+                    <p id="schedule-message" class="mt-3 text-sm font-medium hidden"></p>
+                </form>
+            </div>
+
+            <!-- Sección de Historial (Placeholder) -->
+            <div class="bg-yellow-50 p-6 rounded-xl border border-yellow-200">
+                <h3 class="text-xl font-semibold mb-4 text-yellow-700">Datos Históricos Recientes</h3>
+                <p class="text-sm text-gray-600">Aquí se mostrarán las últimas 50 mediciones de sensores (temperatura, nivel de agua y comida) obtenidas de `/api/historial`.</p>
+                <div id="historial-data" class="mt-4 p-4 bg-white border rounded-lg overflow-x-auto text-sm">
+                    Cargando historial...
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <script>
+const API_BASE_URL = window.location.hostname === 'localhost' 
+    ? "http://localhost:8000/api" 
+    : "http://10.224.78.202:8000/api";
+        const dayNames = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
+        
+        let authToken = null; 
+        let currentUserDispositivoId = 1;
+
+        function renderDaySelectors() {
+            const container = document.getElementById('days-container');
+            const timesContainer = document.getElementById('times-input-container');
+            container.innerHTML = '';
+            timesContainer.innerHTML = '';
+
+            dayNames.forEach(day => {
+                const dayInput = `
+                    <label for="day-${day}" class="flex items-center space-x-2 p-3 bg-white rounded-lg border cursor-pointer hover:bg-gray-100 transition duration-100">
+                        <input type="checkbox" id="day-${day}" name="day" value="${day}" class="day-checkbox rounded text-indigo-600 focus:ring-indigo-500">
+                        <span class="text-sm font-medium text-gray-700">${day}</span>
+                    </label>
+                `;
+                container.insertAdjacentHTML('beforeend', dayInput);
+
+                const timeInput = `
+                    <div id="times-group-${day}" class="hidden">
+                        <label for="times-${day}" class="block text-sm font-medium text-gray-700 mb-1">Horas para ${day} (HH:MM, separadas por coma)</label>
+                        <input type="text" id="times-${day}" data-day="${day}" class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500" placeholder="Ej: 08:00, 12:00, 18:00">
+                    </div>
+                `;
+                timesContainer.insertAdjacentHTML('beforeend', timeInput);
+            });
+
+            document.querySelectorAll('.day-checkbox').forEach(checkbox => {
+                checkbox.addEventListener('change', (e) => {
+                    const day = e.target.value;
+                    const timeGroup = document.getElementById(`times-group-${day}`);
+                    if (e.target.checked) {
+                        timeGroup.classList.remove('hidden');
+                    } else {
+                        timeGroup.classList.add('hidden');
+                        document.getElementById(`times-${day}`).value = ''; 
+                    }
+                });
+            });
+        }
+
+        renderDaySelectors();
+
+        function updateUI(isAuthenticated) {
+            document.getElementById('login-section').classList.toggle('hidden', isAuthenticated);
+            document.getElementById('dashboard-section').classList.toggle('hidden', !isAuthenticated);
+            if (isAuthenticated) {
+                fetchHistorial();
+            }
+        }
+
+        function displayMessage(id, text, isSuccess) {
+            const el = document.getElementById(id);
+            el.textContent = text;
+            el.classList.remove('hidden', 'text-green-500', 'text-red-500', 'text-blue-500');
+            if (isSuccess === true) {
+                el.classList.add('text-green-500');
+            } else if (isSuccess === false) {
+                el.classList.add('text-red-500');
+            } else {
+                // Para mensajes de diagnóstico (isSuccess = null)
+                el.classList.add('text-blue-500');
+            }
+            
+            const messageBox = document.createElement('div');
+            messageBox.className = 'fixed top-4 right-4 p-4 rounded-lg shadow-lg z-50 transition-opacity duration-300 ' + (isSuccess === true ? 'bg-green-500 text-white' : isSuccess === false ? 'bg-red-500 text-white' : 'bg-blue-500 text-white');
+            messageBox.textContent = text;
+            document.body.appendChild(messageBox);
+
+            setTimeout(() => {
+                messageBox.classList.add('opacity-0');
+                messageBox.addEventListener('transitionend', () => messageBox.remove());
+            }, 5000);
+        }
+
+        async function checkDbStatus() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/db_status`);
+                const data = await response.json();
+
+                if (response.ok) {
+                    displayMessage('login-error', data.message, true);
+                    document.getElementById('login-error').classList.add('hidden');
+                } else {
+                    // Muestra el mensaje de error del backend (HTTPException 500)
+                    throw new Error(data.detail || 'Fallo de conexión no especificado.');
+                }
+            } catch (error) {
+                console.error("Error al testear DB:", error);
+                displayMessage('login-error', `ERROR CRÍTICO de MySQL: ${error.message}. ¡Revisa tu 'main.py' y que MySQL esté corriendo!`, false);
+            }
+        }
+
+        // --- Lógica de Autenticación ---
+
+        async function handleLogin(e) {
+            e.preventDefault();
+            const username = e.target.username.value;
+            const password = e.target.password.value;
+            const loginErrorEl = document.getElementById('login-error');
+
+            try {
+                const details = {
+                    'username': username,
+                    'password': password
+                };
+                const formBody = Object.keys(details).map(key => encodeURIComponent(key) + '=' + encodeURIComponent(details[key])).join('&');
+
+
+                const response = await fetch(`${API_BASE_URL}/token`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: formBody
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json().catch(() => ({ detail: 'Respuesta inválida del servidor.' }));
+                    throw new Error(errorData.detail || `Error ${response.status}: Fallo en el servidor.`);
+                }
+
+                const data = await response.json();
+                // ¡CAMBIO CLAVE! Solo guardamos en la variable de sesión
+                authToken = data.access_token; 
+                // Nuevo: guardar el dispositivo_id del usuario
+                currentUserDispositivoId = data.dispositivo_id || 1;
+                
+                loginErrorEl.classList.add('hidden');
+                updateUI(true);
+                displayMessage('schedule-message', 'Inicio de sesión exitoso.', true);
+
+            } catch (error) {
+                console.error("Error de inicio de sesión:", error);
+                // Si el error es una falla de conexión (500 por DB), mostrar mensaje de diagnóstico
+                if (error.message.includes('Fallo de conexión')) {
+                     loginErrorEl.textContent = `Error de inicio de sesión: ${error.message}`;
+                } else {
+                    // Mensaje genérico para credenciales inválidas
+                     loginErrorEl.textContent = `Error de inicio de sesión: Usuario o contraseña de la App incorrectos.`;
+                }
+                loginErrorEl.classList.remove('hidden');
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+             updateUI(false); 
+        });
+
+
+        // --- Funciones del Dashboard ---
+
+        async function enviarComando(accion) {
+            if (!authToken) {
+                displayMessage('schedule-message', 'Error: No autenticado. Por favor, inicia sesión.', false);
+                return;
+            }
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/comando`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${authToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ accion: accion })
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.detail || 'Error al enviar comando.');
+                }
+                
+                displayMessage('schedule-message', `Comando '${accion}' enviado con éxito.`, true);
+
+            } catch (error) {
+                console.error("Error enviando comando:", error);
+                displayMessage('schedule-message', 'Fallo al enviar el comando. Revisa el servidor y el token.', false);
+            }
+        }
+        
+        async function sendWeeklySchedule(e) {
+            e.preventDefault();
+            if (!authToken) {
+                displayMessage('schedule-message', 'Error: No autenticado. Por favor, inicia sesión.', false);
+                return;
+            }
+
+            const scheduleData = [];
+            const checkedDays = document.querySelectorAll('.day-checkbox:checked');
+            
+            for (const checkbox of checkedDays) {
+                const day = checkbox.value;
+                const timesInput = document.getElementById(`times-${day}`).value.trim();
+                
+                if (timesInput) {
+                    const times = timesInput.split(',')
+                                            .map(t => t.trim())
+                                            .filter(t => t.match(/^\d{2}:\d{2}$/));
+
+                    if (times.length > 0) {
+                        scheduleData.push({ day, times });
+                    } else {
+                        displayMessage('schedule-message', `Error: Formato de hora incorrecto para ${day}. Usa HH:MM.`, false);
+                        return; 
+                    }
+                }
+            }
+
+            if (scheduleData.length === 0) {
+                displayMessage('schedule-message', 'Error: Debes seleccionar al menos un día con horas válidas.', false);
+                return;
+            }
+
+            // NUEVO: Incluir dispositivo_id en el payload
+            const weeklySchedulePayload = { 
+                schedule: scheduleData,
+                dispositivo_id: currentUserDispositivoId 
+            };
+            
+            try {
+                const response = await fetch(`${API_BASE_URL}/horarios`, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${authToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(weeklySchedulePayload)
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.detail || 'Fallo al guardar la programación.');
+                }
+                
+                const result = await response.json();
+                displayMessage('schedule-message', result.message, true);
+
+            } catch (error) {
+                console.error("Error enviando programación semanal:", error);
+                displayMessage('schedule-message', `Fallo al guardar la programación: ${error.message}`, false);
+            }
+        }
+
+        async function fetchHistorial() {
+            if (!authToken) return;
+
+            const historialDiv = document.getElementById('historial-data');
+            historialDiv.innerHTML = '<p class="text-center text-gray-500">Cargando datos...</p>';
+
+            try {
+                const response = await fetch(`${API_BASE_URL}/historial`, {
+                    headers: { 'Authorization': `Bearer ${authToken}` }
+                });
+
+                if (!response.ok) {
+                    throw new Error('No se pudo obtener el historial.');
+                }
+
+                const data = await response.json();
+                
+                if (data.length === 0) {
+                    historialDiv.innerHTML = '<p class="text-center text-gray-500">No hay registros de mediciones aún.</p>';
+                    return;
+                }
+
+                // Generar tabla (tomando los 50 más recientes y revirtiéndolos para mostrar el más nuevo arriba)
+                let tableHtml = `
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Fecha/Hora</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Temp (°C)</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nivel Agua (cm)</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nivel Comida (cm)</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Alerta Agua</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200">
+                `;
+
+                data.slice().reverse().forEach(item => { // Ya viene limitado a 50 del backend, solo invertimos el orden
+                    // Ajustamos el manejo de fechas para que muestre la hora local correctamente si la API devuelve UTC
+                    const date = new Date(item.fecha);
+                    const dateTime = date.toLocaleTimeString('es-ES', { 
+                        year: 'numeric', month: '2-digit', day: '2-digit', 
+                        hour: '2-digit', minute: '2-digit', 
+                        hour12: false // Formato 24h
+                    });
+                    
+                    const waterAlert = item.nivel_agua_bajo ? '<span class="text-red-600 font-semibold">BAJO</span>' : 'OK';
+
+                    tableHtml += `
+                        <tr class="hover:bg-gray-50">
+                            <td class="px-3 py-2 whitespace-nowrap">${dateTime}</td>
+                            <td class="px-3 py-2 whitespace-nowrap">${item.temperatura.toFixed(1)}</td>
+                            <td class="px-3 py-2 whitespace-nowrap">${item.nivel_agua_superficial_cm}</td>
+                            <td class="px-3 py-2 whitespace-nowrap">${item.nivel_comida_cm}</td>
+                            <td class="px-3 py-2 whitespace-nowrap">${waterAlert}</td>
+                        </tr>
+                    `;
+                });
+
+                tableHtml += `</tbody></table>`;
+                historialDiv.innerHTML = tableHtml;
+
+            } catch (error) {
+                console.error("Error fetching historial:", error);
+                historialDiv.innerHTML = `<p class="text-center text-red-500">Error: ${error.message}</p>`;
+            }
+        }
+        
+        // Refrescar historial cada 60 segundos
+        setInterval(() => {
+            if (authToken) {
+                fetchHistorial();
+            }
+        }, 480000); 
+
+    </script>
+</body>
+</html>
